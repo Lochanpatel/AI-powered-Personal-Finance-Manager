@@ -1,0 +1,93 @@
+from datetime import date, datetime, time, timedelta, timezone
+from decimal import Decimal
+from uuid import UUID
+
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from app.models.entities import Budget, BudgetCategory, Category, SavingsContribution, SavingsGoal, Transaction
+
+
+class FinanceService:
+    def __init__(self, db: Session):
+        self.db = db
+
+    def list_transactions(self, user_id: UUID, limit: int = 50, offset: int = 0, kind: str | None = None) -> list[Transaction]:
+        statement = select(Transaction).where(Transaction.user_id == user_id)
+        if kind:
+            statement = statement.where(Transaction.kind == kind)
+        return list(self.db.scalars(statement.order_by(Transaction.occurred_at.desc()).limit(min(max(limit, 1), 100)).offset(max(offset, 0))))
+
+    def create_transaction(self, user_id: UUID, *, kind: str, amount: Decimal, currency: str, description: str, occurred_at: datetime, category_id: UUID | None = None, merchant: str | None = None, payment_method: str | None = None) -> Transaction:
+        if amount <= 0:
+            raise ValueError("Amount must be greater than zero")
+        if kind not in {"income", "expense"}:
+            raise ValueError("Transaction type must be income or expense")
+        if category_id:
+            category = self.db.get(Category, category_id)
+            if not category or category.user_id not in {None, user_id}:
+                raise ValueError("Category not found")
+            if category.kind != kind:
+                raise ValueError("Category type must match transaction type")
+        transaction = Transaction(user_id=user_id, kind=kind, amount=amount, currency=currency.upper(), description=description.strip(), occurred_at=occurred_at, category_id=category_id, merchant=merchant, payment_method=payment_method)
+        self.db.add(transaction)
+        self.db.commit()
+        self.db.refresh(transaction)
+        return transaction
+
+    def delete_transaction(self, user_id: UUID, transaction_id: UUID) -> bool:
+        transaction = self.db.scalar(select(Transaction).where(Transaction.id == transaction_id, Transaction.user_id == user_id))
+        if not transaction:
+            return False
+        self.db.delete(transaction)
+        self.db.commit()
+        return True
+
+    def dashboard(self, user_id: UUID, start: date | None = None, end: date | None = None) -> dict[str, Decimal | int]:
+        today = date.today()
+        start = start or today.replace(day=1)
+        end = end or today
+        start_dt = datetime.combine(start, time.min, tzinfo=timezone.utc)
+        end_dt = datetime.combine(end + timedelta(days=1), time.min, tzinfo=timezone.utc)
+        rows = self.db.execute(select(Transaction.kind, func.sum(Transaction.amount)).where(Transaction.user_id == user_id, Transaction.occurred_at >= start_dt, Transaction.occurred_at < end_dt).group_by(Transaction.kind)).all()
+        totals = {kind: amount or Decimal("0") for kind, amount in rows}
+        income, expenses = totals.get("income", Decimal("0")), totals.get("expense", Decimal("0"))
+        budget = self.db.scalar(select(func.sum(Budget.amount)).where(Budget.user_id == user_id, Budget.period_start <= today, Budget.period_end >= today)) or Decimal("0")
+        return {"total_income": income, "total_expenses": expenses, "monthly_savings": income - expenses, "savings_rate": ((income - expenses) / income * 100) if income else Decimal("0"), "budget_amount": budget, "budget_utilization": (expenses / budget * 100) if budget else Decimal("0"), "transaction_count": int(self.db.scalar(select(func.count(Transaction.id)).where(Transaction.user_id == user_id, Transaction.occurred_at >= start_dt, Transaction.occurred_at < end_dt)) or 0)}
+
+    def create_budget(self, user_id: UUID, name: str, amount: Decimal, period_start: date, period_end: date, currency: str = "INR") -> Budget:
+        if amount <= 0 or period_end < period_start:
+            raise ValueError("Budget amount and date range are invalid")
+        budget = Budget(user_id=user_id, name=name.strip(), amount=amount, currency=currency.upper(), period_start=period_start, period_end=period_end)
+        self.db.add(budget)
+        self.db.commit()
+        self.db.refresh(budget)
+        return budget
+
+    def budgets(self, user_id: UUID) -> list[Budget]:
+        return list(self.db.scalars(select(Budget).where(Budget.user_id == user_id).order_by(Budget.period_start.desc())))
+
+    def create_goal(self, user_id: UUID, name: str, target_amount: Decimal, target_date: date | None, currency: str = "INR") -> SavingsGoal:
+        if target_amount <= 0:
+            raise ValueError("Target amount must be greater than zero")
+        goal = SavingsGoal(user_id=user_id, name=name.strip(), target_amount=target_amount, currency=currency.upper(), target_date=target_date)
+        self.db.add(goal)
+        self.db.commit()
+        self.db.refresh(goal)
+        return goal
+
+    def goals(self, user_id: UUID) -> list[SavingsGoal]:
+        return list(self.db.scalars(select(SavingsGoal).where(SavingsGoal.user_id == user_id).order_by(SavingsGoal.created_at.desc())))
+
+    def add_contribution(self, user_id: UUID, goal_id: UUID, amount: Decimal, note: str | None = None) -> SavingsGoal:
+        goal = self.db.scalar(select(SavingsGoal).where(SavingsGoal.id == goal_id, SavingsGoal.user_id == user_id).with_for_update())
+        if not goal:
+            raise ValueError("Savings goal not found")
+        if amount <= 0 or goal.is_completed:
+            raise ValueError("Contribution is invalid for this goal")
+        goal.current_amount += amount
+        goal.is_completed = goal.current_amount >= goal.target_amount
+        self.db.add(SavingsContribution(goal_id=goal.id, amount=amount, contributed_at=datetime.now(timezone.utc), note=note))
+        self.db.commit()
+        self.db.refresh(goal)
+        return goal
