@@ -67,6 +67,7 @@ class SavingsGoalType:
 
 @strawberry.type
 class DashboardType:
+    total_balance: str
     total_income: str
     total_expenses: str
     monthly_savings: str
@@ -74,6 +75,13 @@ class DashboardType:
     budget_amount: str
     budget_utilization: str
     transaction_count: int
+
+
+@strawberry.type
+class TrendPointType:
+    month: str
+    income: str
+    expenses: str
 
 
 @strawberry.type
@@ -123,6 +131,11 @@ class Query:
         db, user = _authenticated(info)
         values = FinanceService(db).dashboard(user.id, start_date, end_date)
         return DashboardType(**{key: str(value) for key, value in values.items() if key != "transaction_count"}, transaction_count=int(values["transaction_count"]))
+
+    @strawberry.field
+    def financial_analytics(self, info: strawberry.Info, months: int = 6) -> list[TrendPointType]:
+        db, user = _authenticated(info)
+        return [TrendPointType(**item) for item in FinanceService(db).monthly_trends(user.id, months)]
 
     @strawberry.field
     def transactions(self, info: strawberry.Info, limit: int = 50, offset: int = 0, kind: str | None = None) -> list[TransactionType]:

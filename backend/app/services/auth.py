@@ -9,7 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.models.entities import RefreshToken, User, UserProfile
+from app.models.entities import Category, RefreshToken, User, UserProfile
 
 ALGORITHM = "HS256"
 _password_hash = PasswordHash.recommended()
@@ -52,6 +52,11 @@ def register_user(db: Session, email: str, password: str, full_name: str | None 
     db.add(user)
     db.flush()
     db.add(UserProfile(user_id=user.id, full_name=full_name, currency="INR"))
+    categories = {
+        "income": ["Salary", "Freelancing", "Business", "Investments", "Rental Income", "Other"],
+        "expense": ["Food", "Shopping", "Transportation", "Rent", "Utilities", "Entertainment", "Healthcare", "Education", "Travel", "Subscriptions", "Other"],
+    }
+    db.add_all(Category(user_id=user.id, name=name, kind=kind) for kind, names in categories.items() for name in names)
     db.commit()
     db.refresh(user)
     return user
