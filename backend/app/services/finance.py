@@ -124,6 +124,11 @@ class FinanceService:
     def budgets(self, user_id: UUID) -> list[Budget]:
         return list(self.db.scalars(select(Budget).where(Budget.user_id == user_id).order_by(Budget.period_start.desc())))
 
+    def budget_spending(self, user_id: UUID, budget: Budget) -> Decimal:
+        start = datetime.combine(budget.period_start, time.min, tzinfo=timezone.utc)
+        end = datetime.combine(budget.period_end + timedelta(days=1), time.min, tzinfo=timezone.utc)
+        return self.db.scalar(select(func.sum(Transaction.amount)).where(Transaction.user_id == user_id, Transaction.kind == "expense", Transaction.occurred_at >= start, Transaction.occurred_at < end)) or Decimal("0")
+
     def create_goal(self, user_id: UUID, name: str, target_amount: Decimal, target_date: date | None, currency: str = "INR") -> SavingsGoal:
         if target_amount <= 0:
             raise ValueError("Target amount must be greater than zero")

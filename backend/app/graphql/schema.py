@@ -10,6 +10,8 @@ from sqlalchemy.orm import Session
 from strawberry.fastapi import GraphQLRouter
 
 from app.db.session import get_db
+from app.ai.assistant import ask_financial_assistant
+from app.ai.tools import get_category_spending
 from app.models.entities import Category, Transaction, User
 from app.services.auth import AuthenticationError, authenticate_user, issue_tokens, register_user, revoke_refresh_token, rotate_refresh_token, user_from_access_token
 from app.services.finance import FinanceService
@@ -49,6 +51,8 @@ class BudgetType:
     id: UUID
     name: str
     amount: str
+    spent: str
+    utilization: str
     currency: str
     period_start: date
     period_end: date
@@ -85,6 +89,21 @@ class TrendPointType:
 
 
 @strawberry.type
+class CategorySpendingType:
+    category: str
+    amount: str
+    currency: str
+
+
+@strawberry.type
+class AIAnswerType:
+    conversation_id: UUID
+    answer: str
+    source: str
+    token_usage: int
+
+
+@strawberry.type
 class AuthPayload:
     access_token: str
     refresh_token: str
@@ -117,6 +136,11 @@ def _user_type(user: User) -> UserType:
 
 def _transaction_type(row: Transaction) -> TransactionType:
     return TransactionType(id=row.id, kind=row.kind, amount=str(row.amount), currency=row.currency, description=row.description, merchant=row.merchant, payment_method=row.payment_method, occurred_at=row.occurred_at, category_id=row.category_id)
+
+
+def _budget_type(row: Any, spent: Decimal) -> BudgetType:
+    utilization = (spent / row.amount * Decimal("100")) if row.amount else Decimal("0")
+    return BudgetType(id=row.id, name=row.name, amount=str(row.amount), spent=str(spent), utilization=str(utilization), currency=row.currency, period_start=row.period_start, period_end=row.period_end)
 
 
 @strawberry.type
@@ -157,7 +181,13 @@ class Query:
     @strawberry.field
     def budgets(self, info: strawberry.Info) -> list[BudgetType]:
         db, user = _authenticated(info)
-        return [BudgetType(id=row.id, name=row.name, amount=str(row.amount), currency=row.currency, period_start=row.period_start, period_end=row.period_end) for row in FinanceService(db).budgets(user.id)]
+        service = FinanceService(db)
+        return [_budget_type(row, service.budget_spending(user.id, row)) for row in service.budgets(user.id)]
+
+    @strawberry.field
+    def expense_categories(self, info: strawberry.Info) -> list[CategorySpendingType]:
+        db, user = _authenticated(info)
+        return [CategorySpendingType(**item) for item in get_category_spending(db, user.id)]
 
     @strawberry.field
     def savings_goals(self, info: strawberry.Info) -> list[SavingsGoalType]:
@@ -218,8 +248,9 @@ class Mutation:
     @strawberry.mutation
     def create_budget(self, info: strawberry.Info, name: str, amount: str, period_start: date, period_end: date, currency: str = "INR") -> BudgetType:
         db, user = _authenticated(info)
-        row = FinanceService(db).create_budget(user.id, name, _decimal(amount), period_start, period_end, currency)
-        return BudgetType(id=row.id, name=row.name, amount=str(row.amount), currency=row.currency, period_start=row.period_start, period_end=row.period_end)
+        service = FinanceService(db)
+        row = service.create_budget(user.id, name, _decimal(amount), period_start, period_end, currency)
+        return _budget_type(row, service.budget_spending(user.id, row))
 
     @strawberry.mutation
     def create_savings_goal(self, info: strawberry.Info, name: str, target_amount: str, target_date: date | None = None, currency: str = "INR") -> SavingsGoalType:
@@ -232,6 +263,12 @@ class Mutation:
         db, user = _authenticated(info)
         row = FinanceService(db).add_contribution(user.id, goal_id, _decimal(amount), note)
         return SavingsGoalType(id=row.id, name=row.name, target_amount=str(row.target_amount), current_amount=str(row.current_amount), currency=row.currency, target_date=row.target_date, is_completed=row.is_completed)
+
+    @strawberry.mutation
+    def ask_financial_assistant(self, info: strawberry.Info, question: str, conversation_id: UUID | None = None) -> AIAnswerType:
+        db, user = _authenticated(info)
+        result = ask_financial_assistant(db, user.id, question, conversation_id)
+        return AIAnswerType(conversation_id=result.conversation_id, answer=result.answer, source=result.source, token_usage=result.token_usage)
 
 
 schema = strawberry.Schema(query=Query, mutation=Mutation)
