@@ -138,11 +138,13 @@ class Query:
         return [TrendPointType(**item) for item in FinanceService(db).monthly_trends(user.id, months)]
 
     @strawberry.field
-    def transactions(self, info: strawberry.Info, limit: int = 50, offset: int = 0, kind: str | None = None) -> list[TransactionType]:
+    def transactions(self, info: strawberry.Info, limit: int = 50, offset: int = 0, kind: str | None = None, search: str | None = None, start_date: date | None = None, end_date: date | None = None, sort_by: str = "date", descending: bool = True) -> list[TransactionType]:
         db, user = _authenticated(info)
         if kind and kind not in {"income", "expense"}:
             raise ValueError("Invalid transaction type")
-        return [_transaction_type(row) for row in FinanceService(db).list_transactions(user.id, limit, offset, kind)]
+        if sort_by not in {"date", "amount"}:
+            raise ValueError("Invalid transaction sort field")
+        return [_transaction_type(row) for row in FinanceService(db).list_transactions(user.id, limit, offset, kind, search, start_date, end_date, sort_by, descending)]
 
     @strawberry.field
     def categories(self, info: strawberry.Info, kind: str | None = None) -> list[CategoryType]:
@@ -203,6 +205,15 @@ class Mutation:
     def delete_transaction(self, info: strawberry.Info, transaction_id: UUID) -> bool:
         db, user = _authenticated(info)
         return FinanceService(db).delete_transaction(user.id, transaction_id)
+
+    @strawberry.mutation
+    def update_transaction(self, info: strawberry.Info, transaction_id: UUID, kind: str | None = None, amount: str | None = None, description: str | None = None, occurred_at: datetime | None = None, currency: str | None = None, category_id: UUID | None = None, merchant: str | None = None, payment_method: str | None = None) -> TransactionType:
+        db, user = _authenticated(info)
+        changes: dict[str, Any] = {"kind": kind, "description": description, "occurred_at": occurred_at, "currency": currency, "category_id": category_id, "merchant": merchant, "payment_method": payment_method}
+        if amount is not None:
+            changes["amount"] = _decimal(amount)
+        row = FinanceService(db).update_transaction(user.id, transaction_id, **changes)
+        return _transaction_type(row)
 
     @strawberry.mutation
     def create_budget(self, info: strawberry.Info, name: str, amount: str, period_start: date, period_end: date, currency: str = "INR") -> BudgetType:

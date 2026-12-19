@@ -12,11 +12,18 @@ class FinanceService:
     def __init__(self, db: Session):
         self.db = db
 
-    def list_transactions(self, user_id: UUID, limit: int = 50, offset: int = 0, kind: str | None = None) -> list[Transaction]:
+    def list_transactions(self, user_id: UUID, limit: int = 50, offset: int = 0, kind: str | None = None, search: str | None = None, start: date | None = None, end: date | None = None, sort_by: str = "date", descending: bool = True) -> list[Transaction]:
         statement = select(Transaction).where(Transaction.user_id == user_id)
         if kind:
             statement = statement.where(Transaction.kind == kind)
-        return list(self.db.scalars(statement.order_by(Transaction.occurred_at.desc()).limit(min(max(limit, 1), 100)).offset(max(offset, 0))))
+        if search:
+            statement = statement.where(Transaction.description.ilike(f"%{search.strip()}%"))
+        if start:
+            statement = statement.where(Transaction.occurred_at >= datetime.combine(start, time.min, tzinfo=timezone.utc))
+        if end:
+            statement = statement.where(Transaction.occurred_at < datetime.combine(end + timedelta(days=1), time.min, tzinfo=timezone.utc))
+        sort_column = Transaction.amount if sort_by == "amount" else Transaction.occurred_at
+        return list(self.db.scalars(statement.order_by(sort_column.desc() if descending else sort_column.asc()).limit(min(max(limit, 1), 100)).offset(max(offset, 0))))
 
     def create_transaction(self, user_id: UUID, *, kind: str, amount: Decimal, currency: str, description: str, occurred_at: datetime, category_id: UUID | None = None, merchant: str | None = None, payment_method: str | None = None) -> Transaction:
         if amount <= 0:
@@ -42,6 +49,34 @@ class FinanceService:
         self.db.delete(transaction)
         self.db.commit()
         return True
+
+    def update_transaction(self, user_id: UUID, transaction_id: UUID, **changes: object) -> Transaction:
+        transaction = self.db.scalar(select(Transaction).where(Transaction.id == transaction_id, Transaction.user_id == user_id).with_for_update())
+        if not transaction:
+            raise ValueError("Transaction not found")
+        if "amount" in changes and changes["amount"] is not None:
+            amount = changes["amount"]
+            if not isinstance(amount, Decimal) or amount <= 0:
+                raise ValueError("Amount must be greater than zero")
+            transaction.amount = amount
+        if "kind" in changes and changes["kind"] is not None:
+            kind = changes["kind"]
+            if kind not in {"income", "expense"}:
+                raise ValueError("Transaction type must be income or expense")
+            transaction.kind = str(kind)
+        if "category_id" in changes and changes["category_id"] is not None:
+            category_id = changes["category_id"]
+            category = self.db.get(Category, category_id)
+            if not category or category.user_id not in {None, user_id} or category.kind != transaction.kind:
+                raise ValueError("Category not found or does not match transaction type")
+            transaction.category_id = category.id
+        for field in ("description", "currency", "merchant", "payment_method", "occurred_at"):
+            value = changes.get(field)
+            if value is not None:
+                setattr(transaction, field, value.strip() if field == "description" and isinstance(value, str) else value)
+        self.db.commit()
+        self.db.refresh(transaction)
+        return transaction
 
     def dashboard(self, user_id: UUID, start: date | None = None, end: date | None = None) -> dict[str, Decimal | int]:
         today = date.today()
