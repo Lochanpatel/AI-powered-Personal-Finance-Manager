@@ -20,14 +20,15 @@ class AssistantResult:
 
 def _grounded_fallback(question: str, summary: dict[str, str], categories: list[dict[str, str]]) -> str:
     normalized = question.lower()
+    symbol = "₹" if summary["currency"] == "INR" else f"{summary['currency']} "
     if "spend" in normalized or "expense" in normalized:
         if categories:
             top = categories[0]
-            return f"Your recorded expenses for {summary['period']} total ₹{summary['expenses']}. Your highest recorded category is {top['category']} at ₹{top['amount']}. These figures reflect transactions recorded in FinanceAI."
-        return f"Your recorded expenses for {summary['period']} total ₹{summary['expenses']}. No categorized expenses are recorded for this period, so I can’t identify a top category."
+            return f"Your recorded expenses for {summary['period']} total {symbol}{summary['expenses']}. Your highest recorded category is {top['category']} at {symbol}{top['amount']}. These figures reflect transactions recorded in FinanceAI."
+        return f"Your recorded expenses for {summary['period']} total {symbol}{summary['expenses']}. No categorized expenses are recorded for this period, so I can’t identify a top category."
     if "save" in normalized or "saving" in normalized:
-        return f"For {summary['period']}, your recorded income is ₹{summary['income']} and expenses are ₹{summary['expenses']}, leaving ₹{summary['net_savings']} before any unrecorded activity. This is historical data, not a forecast."
-    return f"I can answer using the financial records currently available. For {summary['period']}, recorded income is ₹{summary['income']} and recorded expenses are ₹{summary['expenses']}. Ask about spending, categories, budgets, or recent transactions for a focused breakdown."
+        return f"For {summary['period']}, your recorded income is {symbol}{summary['income']} and expenses are {symbol}{summary['expenses']}, leaving {symbol}{summary['net_savings']} before any unrecorded activity. This is historical data, not a forecast."
+    return f"I can answer using the financial records currently available. For {summary['period']}, recorded income is {symbol}{summary['income']} and recorded expenses are {symbol}{summary['expenses']}. Ask about spending, categories, budgets, or recent transactions for a focused breakdown."
 
 
 def ask_financial_assistant(db: Session, user_id: UUID, question: str, conversation_id: UUID | None = None) -> AssistantResult:
