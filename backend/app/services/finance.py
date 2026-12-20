@@ -5,12 +5,15 @@ from uuid import UUID
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.models.entities import Account, Budget, BudgetCategory, Category, SavingsContribution, SavingsGoal, Transaction
+from app.models.entities import Account, Budget, BudgetCategory, Category, SavingsContribution, SavingsGoal, Transaction, UserProfile
 
 
 class FinanceService:
     def __init__(self, db: Session):
         self.db = db
+
+    def currency_for_user(self, user_id: UUID) -> str:
+        return self.db.scalar(select(UserProfile.currency).where(UserProfile.user_id == user_id)) or "INR"
 
     def list_transactions(self, user_id: UUID, limit: int = 50, offset: int = 0, kind: str | None = None, search: str | None = None, start: date | None = None, end: date | None = None, sort_by: str = "date", descending: bool = True) -> list[Transaction]:
         statement = select(Transaction).where(Transaction.user_id == user_id)
@@ -84,14 +87,15 @@ class FinanceService:
         end = end or today
         start_dt = datetime.combine(start, time.min, tzinfo=timezone.utc)
         end_dt = datetime.combine(end + timedelta(days=1), time.min, tzinfo=timezone.utc)
-        rows = self.db.execute(select(Transaction.kind, func.sum(Transaction.amount)).where(Transaction.user_id == user_id, Transaction.occurred_at >= start_dt, Transaction.occurred_at < end_dt).group_by(Transaction.kind)).all()
+        currency = self.currency_for_user(user_id)
+        rows = self.db.execute(select(Transaction.kind, func.sum(Transaction.amount)).where(Transaction.user_id == user_id, Transaction.currency == currency, Transaction.occurred_at >= start_dt, Transaction.occurred_at < end_dt).group_by(Transaction.kind)).all()
         totals = {kind: amount or Decimal("0") for kind, amount in rows}
         income, expenses = totals.get("income", Decimal("0")), totals.get("expense", Decimal("0"))
-        opening_balance = self.db.scalar(select(func.sum(Account.opening_balance)).where(Account.user_id == user_id)) or Decimal("0")
-        lifetime_rows = self.db.execute(select(Transaction.kind, func.sum(Transaction.amount)).where(Transaction.user_id == user_id).group_by(Transaction.kind)).all()
+        opening_balance = self.db.scalar(select(func.sum(Account.opening_balance)).where(Account.user_id == user_id, Account.currency == currency)) or Decimal("0")
+        lifetime_rows = self.db.execute(select(Transaction.kind, func.sum(Transaction.amount)).where(Transaction.user_id == user_id, Transaction.currency == currency).group_by(Transaction.kind)).all()
         lifetime = {kind: amount or Decimal("0") for kind, amount in lifetime_rows}
         total_balance = opening_balance + lifetime.get("income", Decimal("0")) - lifetime.get("expense", Decimal("0"))
-        budget = self.db.scalar(select(func.sum(Budget.amount)).where(Budget.user_id == user_id, Budget.period_start <= today, Budget.period_end >= today)) or Decimal("0")
+        budget = self.db.scalar(select(func.sum(Budget.amount)).where(Budget.user_id == user_id, Budget.currency == currency, Budget.period_start <= today, Budget.period_end >= today)) or Decimal("0")
         return {"total_balance": total_balance, "total_income": income, "total_expenses": expenses, "monthly_savings": income - expenses, "savings_rate": ((income - expenses) / income * 100) if income else Decimal("0"), "budget_amount": budget, "budget_utilization": (expenses / budget * 100) if budget else Decimal("0"), "transaction_count": int(self.db.scalar(select(func.count(Transaction.id)).where(Transaction.user_id == user_id, Transaction.occurred_at >= start_dt, Transaction.occurred_at < end_dt)) or 0)}
 
     def monthly_trends(self, user_id: UUID, months: int = 6) -> list[dict[str, str]]:
@@ -100,7 +104,8 @@ class FinanceService:
         for _ in range(max(0, min(months, 24)) - 1):
             first_month = (first_month - timedelta(days=1)).replace(day=1)
         start = datetime.combine(first_month, time.min, tzinfo=timezone.utc)
-        rows = self.db.scalars(select(Transaction).where(Transaction.user_id == user_id, Transaction.occurred_at >= start).order_by(Transaction.occurred_at.asc()))
+        currency = self.currency_for_user(user_id)
+        rows = self.db.scalars(select(Transaction).where(Transaction.user_id == user_id, Transaction.currency == currency, Transaction.occurred_at >= start).order_by(Transaction.occurred_at.asc()))
         grouped: dict[str, dict[str, Decimal]] = {}
         cursor = first_month
         for _ in range(max(0, min(months, 24))):
@@ -127,7 +132,7 @@ class FinanceService:
     def budget_spending(self, user_id: UUID, budget: Budget) -> Decimal:
         start = datetime.combine(budget.period_start, time.min, tzinfo=timezone.utc)
         end = datetime.combine(budget.period_end + timedelta(days=1), time.min, tzinfo=timezone.utc)
-        return self.db.scalar(select(func.sum(Transaction.amount)).where(Transaction.user_id == user_id, Transaction.kind == "expense", Transaction.occurred_at >= start, Transaction.occurred_at < end)) or Decimal("0")
+        return self.db.scalar(select(func.sum(Transaction.amount)).where(Transaction.user_id == user_id, Transaction.kind == "expense", Transaction.currency == budget.currency, Transaction.occurred_at >= start, Transaction.occurred_at < end)) or Decimal("0")
 
     def create_goal(self, user_id: UUID, name: str, target_amount: Decimal, target_date: date | None, currency: str = "INR") -> SavingsGoal:
         if target_amount <= 0:

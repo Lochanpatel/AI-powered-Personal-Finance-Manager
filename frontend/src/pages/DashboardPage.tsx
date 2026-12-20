@@ -1,7 +1,7 @@
 import { useQuery } from '@apollo/client'
 import { Link } from 'react-router-dom'
 import { Area, AreaChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
-import { ArrowDownLeft, ArrowRight, ArrowUpRight, CircleDollarSign, CreditCard, Plus, Sparkles, Wallet } from 'lucide-react'
+import { ArrowDownLeft, ArrowLeftRight, ArrowRight, ArrowUpRight, CircleDollarSign, CreditCard, PiggyBank, Plus, Sparkles, Wallet } from 'lucide-react'
 import PageHeader from '../components/PageHeader'
 import MetricCard from '../components/MetricCard'
 import EmptyState from '../components/EmptyState'

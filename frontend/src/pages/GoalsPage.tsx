@@ -1,0 +1,37 @@
+import { useState } from 'react'
+import { useMutation, useQuery } from '@apollo/client'
+import { zodResolver } from '@hookform/resolvers/zod'
+import { useForm } from 'react-hook-form'
+import { z } from 'zod'
+import { ArrowUpRight, CalendarDays, CircleCheck, Plus, PiggyBank, Sparkles } from 'lucide-react'
+import PageHeader from '../components/PageHeader'
+import EmptyState from '../components/EmptyState'
+import Loading from '../components/Loading'
+import { CONTRIBUTE, CREATE_GOAL, DASHBOARD, GOALS } from '../graphql/operations'
+import { formatCurrency, formatDate } from '../utils/format'
+
+type Goal = { id: string; name: string; targetAmount: string; currentAmount: string; currency: string; targetDate: string | null; isCompleted: boolean }
+const goalSchema = z.object({ name: z.string().trim().min(2, 'Name your goal'), targetAmount: z.string().regex(/^\d+(\.\d{1,2})?$/, 'Enter a valid amount').refine(value => Number(value) > 0, 'Target must be greater than zero'), targetDate: z.string().optional() })
+const contributionSchema = z.object({ amount: z.string().regex(/^\d+(\.\d{1,2})?$/, 'Enter a valid amount').refine(value => Number(value) > 0, 'Enter an amount above zero') })
+
+export default function GoalsPage() {
+  const [showForm, setShowForm] = useState(false)
+  const [activeGoal, setActiveGoal] = useState<string | null>(null)
+  const { data, loading, error } = useQuery<{ savingsGoals: Goal[] }>(GOALS, { fetchPolicy: 'cache-and-network' })
+  const [create, createState] = useMutation(CREATE_GOAL, { refetchQueries: [GOALS, DASHBOARD], awaitRefetchQueries: true })
+  const [contribute, contributionState] = useMutation(CONTRIBUTE, { refetchQueries: [GOALS, DASHBOARD], awaitRefetchQueries: true })
+  const goalForm = useForm<z.infer<typeof goalSchema>>({ resolver: zodResolver(goalSchema), defaultValues: { name: '', targetAmount: '', targetDate: '' } })
+  const contributionForm = useForm<z.infer<typeof contributionSchema>>({ resolver: zodResolver(contributionSchema) })
+  const submitGoal = goalForm.handleSubmit(async values => { await create({ variables: { name: values.name, targetAmount: values.targetAmount, targetDate: values.targetDate || null, currency: 'INR' } }); goalForm.reset(); setShowForm(false) })
+  const submitContribution = contributionForm.handleSubmit(async values => { if (!activeGoal) return; await contribute({ variables: { goalId: activeGoal, amount: values.amount, note: null } }); contributionForm.reset(); setActiveGoal(null) })
+  if (loading && !data) return <Loading label="Loading your savings goals…" />
+  const goals = data?.savingsGoals ?? []
+  const totalTarget = goals.reduce((sum, goal) => sum + Number(goal.targetAmount), 0)
+  const totalSaved = goals.reduce((sum, goal) => sum + Number(goal.currentAmount), 0)
+  return <div><PageHeader eyebrow="SMALL STEPS, BIGGER PICTURE" title="Savings goals" description="Turn the things you care about into something you can track." action={<button className="button button-primary" onClick={() => setShowForm(!showForm)}><Plus size={16} /> New savings goal</button>} />
+    <section className="goal-summary-strip"><span className="goal-summary-art"><PiggyBank size={23} /></span><div><span>Across your goals, you’ve saved</span><b>{formatCurrency(totalSaved)} <small>of {formatCurrency(totalTarget)}</small></b></div><div className="goal-summary-progress"><div className="progress-track"><i style={{ width: `${totalTarget ? Math.min(totalSaved / totalTarget * 100, 100) : 0}%` }} /></div><small>{totalTarget ? Math.round(totalSaved / totalTarget * 100) : 0}% of your combined target</small></div><Sparkles className="summary-sparkle" size={17} /></section>
+    {showForm && <section className="panel form-panel"><div className="panel-heading"><div><span className="panel-eyebrow">MAKE IT REAL</span><h2>What are you saving for?</h2><p>Give your goal a name, a target, and a date if you have one in mind.</p></div></div><form className="data-form goal-form" onSubmit={submitGoal} noValidate><label>Goal name<input placeholder="Emergency fund, a trip…" {...goalForm.register('name')} />{goalForm.formState.errors.name && <span className="field-error">{goalForm.formState.errors.name.message}</span>}</label><label>Target amount (₹)<input inputMode="decimal" placeholder="100000" {...goalForm.register('targetAmount')} />{goalForm.formState.errors.targetAmount && <span className="field-error">{goalForm.formState.errors.targetAmount.message}</span>}</label><label>Target date <span className="optional">Optional</span><input type="date" {...goalForm.register('targetDate')} /></label><button className="button button-primary" disabled={createState.loading}>{createState.loading ? 'Creating…' : 'Create goal'}</button>{createState.error && <span className="field-error">{createState.error.message}</span>}</form></section>}
+    {error && <div className="error-inline">We couldn’t refresh your goals. {error.message}</div>}
+    {goals.length ? <div className="goal-grid">{goals.map((goal, index) => { const progress = Number(goal.targetAmount) ? Math.min(Number(goal.currentAmount) / Number(goal.targetAmount) * 100, 100) : 0; const remaining = Math.max(Number(goal.targetAmount) - Number(goal.currentAmount), 0); return <article className={`panel goal-card goal-card-${index % 3}`} key={goal.id}><div className="goal-card-top"><span className="goal-icon"><PiggyBank size={18} /></span>{goal.isCompleted ? <span className="goal-complete"><CircleCheck size={14} /> Reached</span> : <span className="goal-progress-label">{Math.round(progress)}% there</span>}</div><h2>{goal.name}</h2><p className="goal-target-date"><CalendarDays size={14} />{goal.targetDate ? `Target ${formatDate(goal.targetDate)}` : 'No target date set'}</p><div className="goal-big-numbers"><b>{formatCurrency(goal.currentAmount, goal.currency)}</b><span>of {formatCurrency(goal.targetAmount, goal.currency)}</span></div><div className="progress-track goal-progress"><i style={{ width: `${progress}%` }} /></div><div className="goal-card-bottom"><span>{remaining ? `${formatCurrency(remaining)} to go` : 'You made it — well done!'}</span>{!goal.isCompleted && <button className="text-action" onClick={() => { setActiveGoal(goal.id); contributionForm.reset() }}>Add money <ArrowUpRight size={14} /></button>}</div>{activeGoal === goal.id && <form className="contribution-form" onSubmit={submitContribution}><label htmlFor={`contribution-${goal.id}`}>Contribution amount (₹)</label><div className="contribution-input"><input id={`contribution-${goal.id}`} inputMode="decimal" placeholder="5000" {...contributionForm.register('amount')} /><button className="button button-primary" disabled={contributionState.loading}>{contributionState.loading ? 'Adding…' : 'Add'}</button><button type="button" className="icon-button" onClick={() => setActiveGoal(null)} aria-label="Cancel contribution">×</button></div>{contributionForm.formState.errors.amount && <span className="field-error">{contributionForm.formState.errors.amount.message}</span>}{contributionState.error && <span className="field-error">{contributionState.error.message}</span>}</form>}</article> })}</div> : <section className="panel empty-panel"><EmptyState icon={PiggyBank} title="A goal can make saving feel different" copy="Choose something that matters to you. You can add contributions as you go." action={<button className="button button-primary" onClick={() => setShowForm(true)}><Plus size={15} /> Create a goal</button>} /></section>}
+  </div>
+}

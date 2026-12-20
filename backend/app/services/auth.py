@@ -7,6 +7,7 @@ from jose import JWTError, jwt
 from pwdlib import PasswordHash
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+from email_validator import EmailNotValidError, validate_email
 
 from app.core.config import settings
 from app.models.entities import Category, RefreshToken, User, UserProfile
@@ -22,6 +23,8 @@ class AuthenticationError(ValueError):
 def hash_password(password: str) -> str:
     if len(password) < 10:
         raise ValueError("Password must be at least 10 characters long")
+    if len(password) > 128:
+        raise ValueError("Password must be no more than 128 characters long")
     return _password_hash.hash(password)
 
 
@@ -45,7 +48,10 @@ def issue_tokens(db: Session, user: User) -> tuple[str, str]:
 
 
 def register_user(db: Session, email: str, password: str, full_name: str | None = None) -> User:
-    normalized_email = email.strip().lower()
+    try:
+        normalized_email = validate_email(email.strip(), check_deliverability=False).normalized.lower()
+    except EmailNotValidError as error:
+        raise ValueError("Enter a valid email address") from error
     if db.scalar(select(User).where(User.email == normalized_email)):
         raise ValueError("An account with this email already exists")
     user = User(email=normalized_email, password_hash=hash_password(password))

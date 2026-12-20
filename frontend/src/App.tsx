@@ -1,14 +1,16 @@
+import { lazy, Suspense } from 'react'
 import { Navigate, Route, Routes } from 'react-router-dom'
 import { useAuth } from './context/AuthContext'
 import AppShell from './components/AppShell'
-import LandingPage from './pages/LandingPage'
-import AuthPage from './pages/AuthPage'
-import DashboardPage from './pages/DashboardPage'
-import TransactionsPage from './pages/TransactionsPage'
-import BudgetsPage from './pages/BudgetsPage'
-import GoalsPage from './pages/GoalsPage'
-import AssistantPage from './pages/AssistantPage'
-import AnalyticsPage from './pages/AnalyticsPage'
+
+const LandingPage = lazy(() => import('./pages/LandingPage'))
+const AuthPage = lazy(() => import('./pages/AuthPage'))
+const DashboardPage = lazy(() => import('./pages/DashboardPage'))
+const TransactionsPage = lazy(() => import('./pages/TransactionsPage'))
+const BudgetsPage = lazy(() => import('./pages/BudgetsPage'))
+const GoalsPage = lazy(() => import('./pages/GoalsPage'))
+const AssistantPage = lazy(() => import('./pages/AssistantPage'))
+const AnalyticsPage = lazy(() => import('./pages/AnalyticsPage'))
 
 function Protected() {
   const { user } = useAuth()
@@ -17,7 +19,7 @@ function Protected() {
 
 export default function App() {
   const { user } = useAuth()
-  return <Routes>
+  return <Suspense fallback={<div className="loading-state"><span className="spinner" />Opening your money overview…</div>}><Routes>
     <Route path="/" element={user ? <Navigate to="/app" replace /> : <LandingPage />} />
     <Route path="/login" element={user ? <Navigate to="/app" replace /> : <AuthPage mode="login" />} />
     <Route path="/register" element={user ? <Navigate to="/app" replace /> : <AuthPage mode="register" />} />
@@ -31,5 +33,5 @@ export default function App() {
       <Route path="*" element={<Navigate to="/app" replace />} />
     </Route>
     <Route path="*" element={<Navigate to="/" replace />} />
-  </Routes>
+  </Routes></Suspense>
 }
